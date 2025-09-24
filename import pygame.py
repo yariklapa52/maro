@@ -14,6 +14,7 @@ GRAVITY = 0.8
 JUMP_STRENGTH = -16
 PLAYER_SPEED = 5
 SCROLL_THRESHOLD = 200
+SHOW_LABELS = False
 
 # Цвета
 WHITE = (255, 255, 255)
@@ -24,6 +25,9 @@ BLUE = (0, 120, 255)
 BROWN = (139, 69, 19)
 SKY_BLUE = (135, 206, 235)
 YELLOW = (255, 255, 0)
+DARK_RED = (180, 0, 0)
+LIGHT_GREEN = (100, 255, 100)
+DARK_GREEN = (0, 150, 0)
 
 # Создание экрана
 screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
@@ -45,11 +49,7 @@ def load_image(filename, default_size=(40, 40), default_color=RED):
         surface = pygame.Surface(default_size, pygame.SRCALPHA)
         if default_color:
             surface.fill(default_color)
-        # Добавляем текст для отладки
-        font = pygame.font.Font(None, 20)
-        text = font.render(filename.split('.')[0], True, WHITE)
-        text_rect = text.get_rect(center=(default_size[0]//2, default_size[1]//2))
-        surface.blit(text, text_rect)
+        # Без отладочного текста на плейсхолдере
         return surface
 
 # Класс игрока (Гриб)
@@ -63,6 +63,11 @@ class MushroomPlayer(pygame.sprite.Sprite):
         self.velocity_y = 0
         self.on_ground = False
         self.direction = 1
+        self.health = 100  # Здоровье игрока
+        self.max_health = 100
+        self.invincible = False  # Неуязвимость после получения урона
+        self.invincible_timer = 0
+        self.hurt_timer = 0
         
     def update(self, platforms, camera_x):
         # Гравитация
@@ -86,6 +91,50 @@ class MushroomPlayer(pygame.sprite.Sprite):
             self.rect.bottom = SCREEN_HEIGHT
             self.on_ground = True
             self.velocity_y = 0
+            
+        # Обновление таймера неуязвимости
+        if self.invincible:
+            self.invincible_timer -= 1
+            self.hurt_timer -= 1
+            if self.invincible_timer <= 0:
+                self.invincible = False
+                # Восстанавливаем нормальный цвет
+                if hasattr(self, 'original_image'):
+                    self.image = self.original_image.copy()
+    
+    def take_damage(self, damage):
+        if not self.invincible and self.health > 0:
+            self.health -= damage
+            self.health = max(0, self.health)
+            
+            # Активируем неуязвимость
+            self.invincible = True
+            self.invincible_timer = 60  # 1 секунда неуязвимости (60 FPS)
+            self.hurt_timer = 10  # Мигание при получении урона
+            
+            # Сохраняем оригинальное изображение для эффекта мигания
+            if not hasattr(self, 'original_image'):
+                self.original_image = self.image.copy()
+            
+            # Эффект получения урона - красный цвет
+            self.image = self.original_image.copy()
+            red_overlay = pygame.Surface(self.image.get_size(), pygame.SRCALPHA)
+            red_overlay.fill((255, 0, 0, 100))  # Красный с прозрачностью
+            self.image.blit(red_overlay, (0, 0))
+            
+            return True
+        return False
+    
+    def heal(self, amount):
+        self.health += amount
+        self.health = min(self.health, self.max_health)
+        
+        # Эффект лечения - зеленый цвет
+        if hasattr(self, 'original_image'):
+            self.image = self.original_image.copy()
+        green_overlay = pygame.Surface(self.image.get_size(), pygame.SRCALPHA)
+        green_overlay.fill((0, 255, 0, 80))  # Зеленый с прозрачностью
+        self.image.blit(green_overlay, (0, 0))
     
     def jump(self):
         if self.on_ground:
@@ -94,6 +143,16 @@ class MushroomPlayer(pygame.sprite.Sprite):
     def move(self, dx):
         self.rect.x += dx
         self.direction = 1 if dx > 0 else -1 if dx < 0 else self.direction
+        
+        # Эффект мигания при неуязвимости
+        if self.invincible and self.hurt_timer <= 0:
+            self.hurt_timer = 10
+            if self.image.get_at((0, 0))[3] > 0:  # Проверяем прозрачность
+                # Делаем полупрозрачным
+                self.image.set_alpha(100)
+            else:
+                # Восстанавливаем прозрачность
+                self.image.set_alpha(255)
 
 # Класс врага (Марио)
 class MarioEnemy(pygame.sprite.Sprite):
@@ -105,6 +164,7 @@ class MarioEnemy(pygame.sprite.Sprite):
         self.rect.y = y
         self.direction = -1
         self.speed = 2
+        self.damage = 20  # Урон от врага
         
     def update(self, camera_x):
         self.rect.x += self.direction * self.speed
@@ -159,6 +219,68 @@ class Coin(pygame.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.x = x
         self.rect.y = y
+        self.heal_amount = 10  # Количество здоровья за монетку
+        
+    def collect(self, player):
+        player.heal(self.heal_amount)
+        self.kill()
+        return True
+
+# Класс сердца для здоровья
+class Heart(pygame.sprite.Sprite):
+    def __init__(self, x, y):
+        super().__init__()
+        self.image = load_image('heart.png', (25, 25), RED)
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.y = y
+        self.heal_amount = 25  # Больше здоровья за сердце
+        
+    def collect(self, player):
+        player.heal(self.heal_amount)
+        self.kill()
+        return True
+
+# Класс зеленой аптечки
+class Medkit(pygame.sprite.Sprite):
+    def __init__(self, x, y):
+        super().__init__()
+        self.image = load_image('medkit.png', (30, 25), GREEN)
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.y = y
+        self.heal_amount = 50  # Большое количество здоровья за аптечку
+        
+    def collect(self, player):
+        player.heal(self.heal_amount)
+        self.kill()
+        return True
+
+# Класс для отображения полоски здоровья
+class HealthBar:
+    def __init__(self, x, y, width, height):
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.border_color = BLACK
+        self.background_color = DARK_RED
+        self.health_color = GREEN
+        self.low_health_color = RED
+        
+    def draw(self, screen, current_health, max_health):
+        # Рисуем фон полоски
+        pygame.draw.rect(screen, self.border_color, (self.x-2, self.y-2, self.width+4, self.height+4))
+        pygame.draw.rect(screen, self.background_color, (self.x, self.y, self.width, self.height))
+        
+        # Рисуем текущее здоровье
+        health_width = int((current_health / max_health) * self.width)
+        if health_width > 0:
+            # Меняем цвет при низком здоровье
+            color = self.low_health_color if current_health < max_health * 0.3 else self.health_color
+            pygame.draw.rect(screen, color, (self.x, self.y, health_width, self.height))
+        
+        # Текст здоровья скрыт
 
 # Создание мира
 def create_world():
@@ -166,6 +288,8 @@ def create_world():
     platforms = pygame.sprite.Group()
     enemies = pygame.sprite.Group()
     coins = pygame.sprite.Group()
+    hearts = pygame.sprite.Group()
+    medkits = pygame.sprite.Group()  # Группа для аптечек
     finish_flag = pygame.sprite.GroupSingle()
     
     # Фон
@@ -218,21 +342,44 @@ def create_world():
         all_sprites.add(coin)
         coins.add(coin)
     
+    # Сердца для здоровья
+    heart_positions = [
+        (500, 200), (1500, 150), (2500, 80)
+    ]
+    
+    for x, y in heart_positions:
+        heart = Heart(x, y)
+        all_sprites.add(heart)
+        hearts.add(heart)
+    
+    # Зеленые аптечки
+    medkit_positions = [
+        (900, 200), (1700, 200), (2400, 100)
+    ]
+    
+    for x, y in medkit_positions:
+        medkit = Medkit(x, y)
+        all_sprites.add(medkit)
+        medkits.add(medkit)
+    
     # Финишный флаг
     flag = FinishFlag(2900, SCREEN_HEIGHT - 240)
     all_sprites.add(flag)
     finish_flag.add(flag)
     
-    return all_sprites, platforms, enemies, coins, finish_flag
+    return all_sprites, platforms, enemies, coins, hearts, medkits, finish_flag
 
 # Основная игра
 def main():
     # Создание мира
-    all_sprites, platforms, enemies, coins, finish_flag = create_world()
+    all_sprites, platforms, enemies, coins, hearts, medkits, finish_flag = create_world()
     
     # Создание игрока
     player = MushroomPlayer(100, SCREEN_HEIGHT - 100)
     all_sprites.add(player)
+    
+    # Создание полоски здоровья
+    health_bar = HealthBar(10, 80, 200, 20)
     
     # Переменные игры
     camera_x = 0
@@ -242,8 +389,8 @@ def main():
     level_complete = False
     font = pygame.font.Font(None, 36)
     
-    # Инструкция
-    instruction_font = pygame.font.Font(None, 24)
+    # Инструкция (шрифт нужен только если показываем надписи)
+    instruction_font = pygame.font.Font(None, 24) if SHOW_LABELS else None
     
     # Игровой цикл
     running = True
@@ -285,10 +432,23 @@ def main():
                 enemy.update(camera_x)
             
             # Сбор монеток
-            coin_hits = pygame.sprite.spritecollide(player, coins, True)
+            coin_hits = pygame.sprite.spritecollide(player, coins, False)
             for coin in coin_hits:
-                score += 50
-                coins_collected += 1
+                if coin.collect(player):
+                    score += 50
+                    coins_collected += 1
+            
+            # Сбор сердец
+            heart_hits = pygame.sprite.spritecollide(player, hearts, False)
+            for heart in heart_hits:
+                if heart.collect(player):
+                    score += 100
+            
+            # Сбор аптечек
+            medkit_hits = pygame.sprite.spritecollide(player, medkits, False)
+            for medkit in medkit_hits:
+                if medkit.collect(player):
+                    score += 150  # Больше очков за аптечку
             
             # Проверка столкновений с врагами
             hits = pygame.sprite.spritecollide(player, enemies, False)
@@ -299,12 +459,19 @@ def main():
                     all_sprites.remove(hit)
                     player.velocity_y = JUMP_STRENGTH / 2
                 else:
-                    game_over = True
+                    if player.take_damage(hit.damage):
+                        # Отбрасывание игрока при получении урона
+                        player.velocity_y = JUMP_STRENGTH / 1.5
+                        player.rect.x += -10 if player.direction == 1 else 10
             
             # Проверка достижения финиша
             if pygame.sprite.collide_rect(player, finish_flag.sprite):
                 level_complete = True
                 score += 1000
+            
+            # Проверка смерти игрока
+            if player.health <= 0:
+                game_over = True
         
         # Рендеринг
         screen.fill(SKY_BLUE)
@@ -318,24 +485,28 @@ def main():
             if -200 <= screen_x <= SCREEN_WIDTH + 200:
                 screen.blit(sprite.image, (screen_x, screen_y))
         
-        # Отображение информации
-        score_text = font.render(f"Счет: {score}", True, BLACK)
-        screen.blit(score_text, (10, 10))
+        # Отображение информации (скрыто при SHOW_LABELS=False)
+        if SHOW_LABELS:
+            score_text = font.render(f"Счет: {score}", True, BLACK)
+            screen.blit(score_text, (10, 10))
+            
+            coins_text = font.render(f"Монеты: {coins_collected}", True, BLACK)
+            screen.blit(coins_text, (10, 50))
         
-        coins_text = font.render(f"Монеты: {coins_collected}", True, BLACK)
-        screen.blit(coins_text, (10, 50))
+        # Полоска здоровья
+        health_bar.draw(screen, player.health, player.max_health)
         
         # Инструкция по добавлению спрайтов
-        if not os.path.exists('sprites'):
+        if SHOW_LABELS and not os.path.exists('sprites'):
             instruction = instruction_font.render("Создана папка 'sprites'. Добавьте свои изображения!", True, BLACK)
             screen.blit(instruction, (SCREEN_WIDTH // 2 - 200, SCREEN_HEIGHT - 30))
         
         # Сообщения о состоянии игры
-        if game_over:
+        if SHOW_LABELS and game_over:
             game_over_text = font.render("ИГРА ОКОНЧЕНА! Нажми R для рестарта", True, RED)
             screen.blit(game_over_text, (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT // 2))
         
-        if level_complete:
+        if SHOW_LABELS and level_complete:
             complete_text = font.render("УРОВЕНЬ ПРОЙДЕН! Нажми R для рестарта", True, GREEN)
             screen.blit(complete_text, (SCREEN_WIDTH // 2 - 200, SCREEN_HEIGHT // 2))
         
